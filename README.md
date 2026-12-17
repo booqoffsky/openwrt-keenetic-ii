@@ -1,3 +1,67 @@
+# OpenWrt для Zyxel Keenetic II (RT6856F)
+Сборка OpenWrt для роутера **Zyxel Keenetic II** (SoC Ralink RT6856F).
+Базируется на https://github.com/3mg/openwrt/tree/codex/rt6856-openwrt-upstream
+
+SNAPSHOT, target `ramips/rt6855a`.
+
+**Прошиваете на свой страх и риск.**
+При неудаче восстановление возможно через recovery, bootloader при прошивке не затрагивается.
+
+**Индикация и кнопки:**
+- Power LED (GPIO28), USB LED (GPIO25, оба USB-порта);
+- Internet LED (GPIO0) — без триггера по умолчанию, настраивается в LuCI
+  (System → LED Configuration);
+- Wi-Fi LED — драйвер rt2x00; LAN-джеки — LED-движок коммутатора;
+- кнопки FN (GPIO1), RESET (GPIO2), WPS (GPIO6); нажатия обрабатывают
+  скрипты `/etc/rc.button/<имя>` (`BTN_0`, `reset`, `wps`).
+
+## Варианты сборки: base / rich
+
+Оба варианта собираются из одного DTS и различаются набором пакетов.
+Списки правятся в `target/linux/ramips/image/rt6855a.mk`:
+`KEENETIC_II_BASE_PACKAGES` — общий набор, `KEENETIC_II_EXTRA_PACKAGES` —
+пакеты, которые rich добавляет к нему. `Keenetic II` — базовый роутерный
+набор; `Keenetic II (Rich)` дополнительно включает zram, NFQUEUE-модули ядра
+и набор утилит командной строки (curl, coreutils, gzip, unzip): профиль
+target не публикуется в репозиториях пакетов, поэтому всё необходимое
+должно входить в образ. Вариант задаётся профилем устройства при сборке:
+
+```sh
+# образ сборки — один раз (--network host нужен контейнеру для DNS)
+docker build --network host -t owrt-build-deb12 - <<'EOF'
+FROM debian:12
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential clang flex bison gawk gettext git libncurses-dev libssl-dev libtool \
+    pkg-config python3 python3-dev python3-distutils rsync unzip wget xz-utils zlib1g-dev \
+    file libelf-dev cpio \
+ && rm -rf /var/lib/apt/lists/*
+EOF
+
+# zyxel_keenetic-ii — base, zyxel_keenetic-ii-rich — rich
+PROFILE=zyxel_keenetic-ii-rich
+
+cat > .config <<EOF
+CONFIG_TARGET_ramips=y
+CONFIG_TARGET_ramips_rt6855a=y
+CONFIG_TARGET_ramips_rt6855a_DEVICE_$PROFILE=y
+EOF
+
+# feeds нужны до первой сборки (LuCI берётся из фида); на хосте
+# scripts/feeds не запускается, только в контейнере
+docker run --rm --network host -v $PWD:/openwrt \
+  -v /etc/ssl/certs:/etc/ssl/certs:ro -v /etc/ca-certificates:/etc/ca-certificates:ro \
+  -w /openwrt --user 1000:1000 -e HOME=/tmp owrt-build-deb12 \
+  bash -lc "./scripts/feeds update -a && ./scripts/feeds install -a && make defconfig && make -j16"
+```
+
+При смене варианта пересоздавайте `.config` с нуля, а не дополняйте его:
+явно отключённые `CONFIG_PACKAGE_*` имеют приоритет над набором пакетов
+профиля, и rich соберётся без дополнительного набора. После сборки
+убедитесь, что в `openwrt-ramips-rt6855a-zyxel_keenetic-ii-rich.manifest`
+присутствуют `kmod-nft-queue` и `kmod-zram`.
+
+---
+
 ![OpenWrt logo](include/logo.png)
 
 OpenWrt Project is a Linux operating system targeting embedded devices. Instead
